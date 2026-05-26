@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Pipeline outputs (all experiments)
+outputs/
+*_repo/
+*_repo_new/
+*_new_repo/
+
+# Benchmark / parsed paper datasets (keep data/prompts/ for eval templates)
+data/paper2code/
+data/paper2code_new/
+
+# Reference gold repositories (large third-party clones)
+gold_repos/
+
+# Example assets: PDFs and MinerU parse trees (keep top-level .md demos)
+examples/**/*.pdf
+examples/**/hybrid_auto/
+
+# Archives and ad-hoc run artifacts
+*.zip
+outputs.zip
+*.log
+cost_info.log
+accumulated_cost.json
+repro_eval_stats.csv
+$SUMMARY_CSV
+$SUMMARY_JSON
+pipeline_manifest.jsonl
+*_manifest.jsonl
+stage_env.sh

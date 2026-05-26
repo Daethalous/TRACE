@@ -12,9 +12,10 @@ parser = argparse.ArgumentParser()
 
 parser.add_argument('--paper_name',type=str)
 parser.add_argument('--gpt_version',type=str, default="o3-mini")
-parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX"])
+parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX", "Markdown"])
 parser.add_argument('--pdf_json_path', type=str) # json format
 parser.add_argument('--pdf_latex_path', type=str) # latex format
+parser.add_argument('--pdf_markdown_path', type=str) # markdown format (.md)
 parser.add_argument('--output_dir',type=str, default="")
 
 args    = parser.parse_args()
@@ -26,6 +27,7 @@ gpt_version = args.gpt_version
 paper_format = args.paper_format
 pdf_json_path = args.pdf_json_path
 pdf_latex_path = args.pdf_latex_path
+pdf_markdown_path = args.pdf_markdown_path
 output_dir = args.output_dir
     
 if paper_format == "JSON":
@@ -34,8 +36,11 @@ if paper_format == "JSON":
 elif paper_format == "LaTeX":
     with open(f'{pdf_latex_path}') as f:
         paper_content = f.read()
+elif paper_format == "Markdown":
+    with open(f'{pdf_markdown_path}', encoding="utf-8") as f:
+        paper_content = f.read()
 else:
-    print(f"[ERROR] Invalid paper format. Please select either 'JSON' or 'LaTeX.")
+    print(f"[ERROR] Invalid paper format. Please select 'JSON', 'LaTeX', or 'Markdown'.")
     sys.exit(0)
 
 
@@ -186,7 +191,9 @@ for todo_file_name in tqdm(todo_file_lst):
     total_accumulated_cost = temp_total_accumulated_cost
 
     # save
-    with open(f'{artifact_output_dir}/{todo_file_name}_simple_analysis.txt', 'w') as f:
+    artifact_file_path = f'{artifact_output_dir}/{todo_file_name}_simple_analysis.txt'
+    os.makedirs(os.path.dirname(artifact_file_path), exist_ok=True)
+    with open(artifact_file_path, 'w') as f:
         f.write(completion_json['choices'][0]['message']['content'])
 
 

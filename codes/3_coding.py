@@ -12,9 +12,10 @@ parser = argparse.ArgumentParser()
 
 parser.add_argument('--paper_name',type=str)
 parser.add_argument('--gpt_version',type=str, default="o3-mini")
-parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX"])
+parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX", "Markdown"])
 parser.add_argument('--pdf_json_path', type=str) # json format
 parser.add_argument('--pdf_latex_path', type=str) # latex format
+parser.add_argument('--pdf_markdown_path', type=str) # markdown format (.md)
 parser.add_argument('--output_dir',type=str, default="")
 parser.add_argument('--output_repo_dir',type=str, default="")
 
@@ -26,6 +27,7 @@ gpt_version = args.gpt_version
 paper_format = args.paper_format
 pdf_json_path = args.pdf_json_path
 pdf_latex_path = args.pdf_latex_path
+pdf_markdown_path = args.pdf_markdown_path
 output_dir = args.output_dir
 output_repo_dir = args.output_repo_dir
 
@@ -35,8 +37,11 @@ if paper_format == "JSON":
 elif paper_format == "LaTeX":
     with open(f'{pdf_latex_path}') as f:
         paper_content = f.read()
+elif paper_format == "Markdown":
+    with open(f'{pdf_markdown_path}', encoding="utf-8") as f:
+        paper_content = f.read()
 else:
-    print(f"[ERROR] Invalid paper format. Please select either 'JSON' or 'LaTeX.")
+    print(f"[ERROR] Invalid paper format. Please select 'JSON', 'LaTeX', or 'Markdown'.")
     sys.exit(0)
 
 with open(f'{output_dir}/planning_config.yaml') as f: 

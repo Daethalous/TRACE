@@ -213,7 +213,9 @@ for todo_file_name in tqdm(todo_file_lst):
 
 
     # save
-    with open(f'{artifact_output_dir}/{todo_file_name}_simple_analysis.txt', 'w', encoding='utf-8') as f:
+    artifact_file_path = f'{artifact_output_dir}/{todo_file_name}_simple_analysis.txt'
+    os.makedirs(os.path.dirname(artifact_file_path), exist_ok=True)
+    with open(artifact_file_path, 'w', encoding='utf-8') as f:
         f.write(completion)
 
     done_file_lst.append(todo_file_name)

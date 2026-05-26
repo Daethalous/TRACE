@@ -1,10 +1,12 @@
 from openai import OpenAI
 import json
 import os
+import re
 import sys
 import argparse
 from utils import read_python_files, extract_planning, content_to_json, \
-        num_tokens_from_messages, read_all_files, extract_json_from_string, get_now_str, print_log_cost
+        num_tokens_from_messages, read_all_files, extract_json_from_string, get_now_str, print_log_cost, \
+        strip_reasoning_suffix
 
 client = OpenAI(api_key = os.environ["OPENAI_API_KEY"])
 
@@ -12,10 +14,86 @@ def api_call(request_json):
     completion = client.chat.completions.create(**request_json)
     return completion
 
+def extract_eval_result_json(content):
+    json_block_src = strip_reasoning_suffix(content)
+
+    match = re.search(r"```json\n(.*?)\n```", json_block_src, re.DOTALL)
+    if not match:
+        match = re.search(r"```json\\n(.*?)\\n```", json_block_src, re.DOTALL)
+    if match:
+        json_str = match.group(1)
+    else:
+        start_idx = json_block_src.find("{")
+        end_idx = json_block_src.rfind("}")
+        if start_idx == -1 or end_idx == -1 or end_idx <= start_idx:
+            return None, ""
+        json_str = json_block_src[start_idx : end_idx + 1]
+
+    try:
+        return json.loads(json_str), json_str
+    except json.JSONDecodeError:
+        recovered = extract_json_from_string(json_block_src)
+        if recovered:
+            try:
+                return json.loads(recovered), recovered
+            except json.JSONDecodeError:
+                pass
+        return None, json_str
+
+
+def save_eval_text_outputs(eval_result_dir, base_name, raw_outputs):
+    txt_path = f"{eval_result_dir}/{base_name}.txt"
+    with open(txt_path, "w", encoding="utf-8") as f:
+        for idx, content in enumerate(raw_outputs, 1):
+            f.write(f"===== SAMPLE {idx} =====\n")
+            f.write(content)
+            f.write("\n\n")
+    return txt_path
+
+
+def save_parsed_eval_outputs(eval_result_dir, base_name, parsed_outputs, failed_raw_outputs):
+    parsed_path = f"{eval_result_dir}/{base_name}_parsed.json"
+    with open(parsed_path, "w", encoding="utf-8") as f:
+        json.dump(parsed_outputs, f, ensure_ascii=False, indent=2)
+
+    raw_path = ""
+    if failed_raw_outputs:
+        raw_path = f"{eval_result_dir}/{base_name}_parsed_raw.txt"
+        with open(raw_path, "w", encoding="utf-8") as f:
+            for idx, content in enumerate(failed_raw_outputs, 1):
+                f.write(f"===== SAMPLE {idx} =====\n")
+                f.write(content)
+                f.write("\n\n")
+    return parsed_path, raw_path
+
+
+def load_paper_content(args):
+    paper_format = args.paper_format
+    if paper_format == "JSON":
+        if not args.pdf_json_path:
+            print("[ERROR] --pdf_json_path is required when --paper_format is JSON.")
+            sys.exit(1)
+        with open(args.pdf_json_path, encoding="utf-8") as f:
+            return json.load(f)
+    if paper_format == "LaTeX":
+        if not args.pdf_latex_path:
+            print("[ERROR] --pdf_latex_path is required when --paper_format is LaTeX.")
+            sys.exit(1)
+        with open(args.pdf_latex_path, encoding="utf-8") as f:
+            return f.read()
+    if paper_format == "Markdown":
+        if not args.pdf_markdown_path:
+            print("[ERROR] --pdf_markdown_path is required when --paper_format is Markdown.")
+            sys.exit(1)
+        with open(args.pdf_markdown_path, encoding="utf-8") as f:
+            return f.read()
+    print("[ERROR] Invalid paper format. Please select 'JSON', 'LaTeX', or 'Markdown'.")
+    sys.exit(1)
+
+
 def main(args):
 
     paper_name = args.paper_name
-    pdf_json_path = args.pdf_json_path
     output_dir = args.output_dir  
     target_repo_dir = args.target_repo_dir
     eval_result_dir = args.eval_result_dir
@@ -27,14 +105,12 @@ def main(args):
 
     gold_repo_dir = args.gold_repo_dir
 
-    # paper
-    with open(f'{pdf_json_path}') as f:
-        paper_json = json.load(f)
+    paper_content = load_paper_content(args)
     
     codes = ""
     if is_papercoder:
-        # python files
-        target_files_dict = read_python_files(target_repo_dir)
+        # all files in the generated repo
+        target_files_dict = read_all_files(target_repo_dir, allowed_ext=[".py", ".yaml", ".yml", ".md", ".sh", ".bash", ".txt"], is_print=False)
 
         # configuration
         with open(f'{output_dir}/planning_config.yaml') as f: 
@@ -52,6 +128,9 @@ def main(args):
         for todo_file in todo_file_lst:
             if todo_file.endswith(".yaml"):
                 continue
+            if todo_file not in target_files_dict:
+                print(f"[WARNING] File {todo_file} not found in target repo, skipping.")
+                continue
             codes += f"```python\n## File name: {todo_file}\n{target_files_dict[todo_file]}\n```\n\n"
 
         codes += f"```yaml\n## File name: config.yaml\n{config_yaml}\n```\n\n"
@@ -63,7 +142,7 @@ def main(args):
 
     prompt = open(f"{data_dir}/prompts/{eval_type}.txt").read()
     
-    cur_prompt = prompt.replace('{{Paper}}', f"{paper_json}").replace('{{Code}}', codes)
+    cur_prompt = prompt.replace('{{Paper}}', f"{paper_content}").replace('{{Code}}', codes)
     
     # refernce-based
     if "ref_based" == eval_type and len(gold_repo_dir) > 0:
@@ -108,9 +187,7 @@ def main(args):
         num_tokens = 0
     
 
-    if num_tokens > 128000:
-        print(f"[ERROR] {args.paper_name} more than 128k")
-        sys.exit(0)
+    # Removed token limit check to allow larger contexts
     
 
     if "o3-mini" in gpt_version:
@@ -144,10 +221,14 @@ def main(args):
 
     all_scores = []
     rationales = []
+    raw_outputs = []
+    parsed_outputs = []
+    failed_raw_outputs = []
     for n in range(generated_n):    
         choice = completion_json['choices'][n]
 
-        output = choice['message']['content'].strip()
+        output = strip_reasoning_suffix(choice['message']['content'])
+        raw_outputs.append(output)
         
         try:
             output_json2 = json.loads(output)
@@ -160,7 +241,9 @@ def main(args):
         except Exception as e:
             # print(e)             
             try:
-                output_json2 = json.loads(extract_json_from_string(output))
+                output_json2, _ = extract_eval_result_json(output)
+                if output_json2 is None:
+                    raise ValueError("Failed to parse evaluation JSON from model output.")
                 score = int(output_json2[score_key])
 
                 if isinstance(output_json2[rationale_key], str):
@@ -171,8 +254,10 @@ def main(args):
                 print(f"[WARNING] Invalid repsponse: parsing error")
                 print(e2)
                 print("-"*40)
-              
+                failed_raw_outputs.append(output)
                 continue
+
+        parsed_outputs.append(output_json2)
             
         # score
         if score < 1 or score > 5:
@@ -183,12 +268,24 @@ def main(args):
         rationales.append(rationale)
         
 
-    avg_score = sum(all_scores) / len(all_scores)
+    if all_scores:
+        avg_score = sum(all_scores) / len(all_scores)
+    else:
+        avg_score = 0.0
+
+    now_str = get_now_str()
+    base_name = f"{paper_name}_eval_{eval_type}_{gpt_version}_{now_str}"
+    os.makedirs(eval_result_dir, exist_ok=True)
+    save_eval_text_outputs(eval_result_dir, base_name, raw_outputs)
+    parsed_path, parsed_raw_path = save_parsed_eval_outputs(
+        eval_result_dir, base_name, parsed_outputs, failed_raw_outputs
+    )
 
     output_json= {
         "paper_name": paper_name,
-        "target_repo_dir": target_repo_dir,
         "eval_type": eval_type,
+        "gpt_version": gpt_version,
+        "target_repo_dir": target_repo_dir,
         "gold_repo_dir": gold_repo_dir,
         "generated_n": generated_n,
         "request_json": request_json,
@@ -199,11 +296,14 @@ def main(args):
             "scroe_lst": all_scores,
             "rationale_lst": rationales,    
         },
+        "artifact_paths": {
+            "response_txt": f"{eval_result_dir}/{base_name}.txt",
+            "parsed_json": parsed_path,
+            "parsed_raw_txt": parsed_raw_path,
+        },
     }
     
-    now_str = get_now_str()
-    os.makedirs(eval_result_dir, exist_ok=True)
-    with open(f"{eval_result_dir}/{paper_name}_eval_{eval_type}_{gpt_version}_{now_str}.json", 'w', encoding='utf-8') as f:
+    with open(f"{eval_result_dir}/{base_name}.json", 'w', encoding='utf-8') as f:
         json.dump(output_json, f)
 
     
@@ -228,7 +328,10 @@ if __name__ == '__main__':
     argparser = argparse.ArgumentParser()
     
     argparser.add_argument('--paper_name', type=str)
-    argparser.add_argument('--pdf_json_path', type=str)
+    argparser.add_argument('--paper_format', type=str, default="JSON", choices=["JSON", "LaTeX", "Markdown"])
+    argparser.add_argument('--pdf_json_path', type=str, default="")
+    argparser.add_argument('--pdf_latex_path', type=str, default="")
+    argparser.add_argument('--pdf_markdown_path', type=str, default="")
     argparser.add_argument('--data_dir',type=str, default="../data")
 
     argparser.add_argument('--output_dir',type=str)

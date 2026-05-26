@@ -1,7 +1,69 @@
 import json
 import re
 import os
+import sys
 from datetime import datetime
+
+PAPER_REFERENCE_INSTRUCTION = (
+    "REFERENCE PAPER (authoritative): The full paper text is included below. "
+    "When blueprint, DAG, routing, stubs, or hyperparameter summaries conflict with the paper, "
+    "follow the paper. Ground decisions in explicit equations, tables, and implementation details."
+)
+
+
+def add_paper_reference_args(parser):
+    parser.add_argument(
+        "--paper_format",
+        type=str,
+        default="Markdown",
+        choices=["JSON", "LaTeX", "Markdown"],
+    )
+    parser.add_argument("--pdf_json_path", type=str, default="")
+    parser.add_argument("--pdf_latex_path", type=str, default="")
+    parser.add_argument("--pdf_markdown_path", type=str, default="")
+    return parser
+
+
+def load_paper_content(args):
+    paper_format = args.paper_format
+    if paper_format == "JSON":
+        if not args.pdf_json_path:
+            print("[ERROR] --pdf_json_path is required when --paper_format is JSON.")
+            sys.exit(1)
+        with open(args.pdf_json_path, encoding="utf-8") as f:
+            return json.load(f)
+    if paper_format == "LaTeX":
+        if not args.pdf_latex_path:
+            print("[ERROR] --pdf_latex_path is required when --paper_format is LaTeX.")
+            sys.exit(1)
+        with open(args.pdf_latex_path, encoding="utf-8") as f:
+            return f.read()
+    if paper_format == "Markdown":
+        if not args.pdf_markdown_path:
+            print(
+                "[ERROR] --pdf_markdown_path is required when --paper_format is Markdown."
+            )
+            sys.exit(1)
+        with open(args.pdf_markdown_path, encoding="utf-8") as f:
+            return f.read()
+    print("[ERROR] Invalid paper format. Please select 'JSON', 'LaTeX', or 'Markdown'.")
+    sys.exit(1)
+
+
+def format_paper_for_prompt(paper_content, paper_format):
+    if paper_format == "JSON":
+        if isinstance(paper_content, str):
+            return paper_content
+        return json.dumps(paper_content, ensure_ascii=False, indent=2)
+    return paper_content if isinstance(paper_content, str) else str(paper_content)
+
+
+def build_paper_reference_block(paper_content_str):
+    return f"""{PAPER_REFERENCE_INSTRUCTION}
+
+[PAPER CONTENT START]
+{paper_content_str}
+[PAPER CONTENT END]"""
 
 def extract_planning(trajectories_json_file_path):
     with open(trajectories_json_file_path) as f:
@@ -22,6 +84,212 @@ def extract_planning(trajectories_json_file_path):
     return context_lst
 
 
+_SCRATCHPAD_CLOSE_RE = re.compile(r"</([a-zA-Z0-9_]+_scratchpad)>", re.IGNORECASE)
+
+
+def strip_reasoning_suffix(content):
+    if "</think>" in content:
+        return content.split("</think>")[-1].strip()
+    return content.strip()
+
+
+def strip_scratchpad_suffix(content):
+    matches = list(_SCRATCHPAD_CLOSE_RE.finditer(content))
+    if matches:
+        return content[matches[-1].end() :].strip()
+    return content.strip()
+
+
+def prepare_llm_json_source(content):
+    return strip_scratchpad_suffix(strip_reasoning_suffix(content))
+
+
+def _strip_json_comments(text):
+    """Remove // and /* */ comments outside of quoted strings."""
+    out = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    quote = ""
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == quote:
+                in_string = False
+            i += 1
+            continue
+
+        if ch in ('"', "'"):
+            in_string = True
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2 if i + 1 < n else 1
+            continue
+
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and text[i] not in ("\n", "\r"):
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _parse_json_candidate(json_str):
+    try:
+        return json.loads(json_str), json_str
+    except json.JSONDecodeError:
+        pass
+
+    sanitized = _strip_json_comments(json_str)
+    if sanitized != json_str:
+        try:
+            return json.loads(sanitized), sanitized
+        except json.JSONDecodeError:
+            pass
+
+    return None, json_str
+
+
+def _extract_balanced_json_object(text, start_idx=0):
+    start_idx = text.find("{", start_idx)
+    if start_idx == -1:
+        return None, ""
+
+    depth = 0
+    in_string = False
+    escape = False
+    quote = ""
+
+    for i in range(start_idx, len(text)):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == quote:
+                in_string = False
+            continue
+        if ch in ('"', "'"):
+            in_string = True
+            quote = ch
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return _parse_json_candidate(text[start_idx : i + 1])
+
+    return None, text[start_idx:]
+
+
+def _extract_json_with_required_keys(text, required_keys):
+    start = 0
+    while True:
+        idx = text.find("{", start)
+        if idx == -1:
+            break
+        obj, raw = _extract_balanced_json_object(text, idx)
+        if not raw:
+            break
+        if obj is not None and all(key in obj for key in required_keys):
+            return obj, raw
+        start = idx + 1
+    return None, ""
+
+
+def _extract_json_from_section(section):
+    fenced = re.search(r"```json\n(.*?)\n```", section, re.DOTALL)
+    if not fenced:
+        fenced = re.search(r"```json\\n(.*?)\\n```", section, re.DOTALL)
+    if fenced:
+        return _parse_json_candidate(fenced.group(1))
+
+    return _extract_balanced_json_object(section)
+
+
+def _json_result_matches_keys(result, required_keys):
+    if result[0] is None:
+        return False
+    if not required_keys:
+        return True
+    return all(key in result[0] for key in required_keys)
+
+
+def extract_json_from_llm_response(content, required_keys=None):
+    """Parse JSON after </*_scratchpad>; optional required_keys filter false positives."""
+    src = prepare_llm_json_source(content)
+
+    marker = re.search(
+        r"STEP\s*2\s*:\s*THE\s+(?:ALIGNMENT|ROUTING|JSON)\s+(?:JSON|BLUEPRINT)?",
+        src,
+        re.IGNORECASE,
+    )
+    if marker:
+        result = _extract_json_from_section(src[marker.end() :].strip())
+        if _json_result_matches_keys(result, required_keys):
+            return result
+
+    result = _extract_json_from_section(src)
+    if _json_result_matches_keys(result, required_keys):
+        return result
+
+    if required_keys:
+        return _extract_json_with_required_keys(src, required_keys)
+
+    return _extract_balanced_json_object(src)
+
+
+def extract_blueprint_json(content):
+    return extract_json_from_llm_response(
+        content, ["metadata", "model_architecture"]
+    )
+
+
+def extract_reconciling_json(content):
+    """Parse Stage-2 reconciling spec (new schema first, legacy aligning DAG fallback)."""
+    result = extract_json_from_llm_response(
+        content, ["method_graph", "core_path_contracts"]
+    )
+    if result[0] is not None:
+        return result
+    return extract_json_from_llm_response(
+        content, ["global_tensors", "computation_graph"]
+    )
+
+
+def extract_alignment_json(content):
+    """Backward-compatible alias for Stage-2 reconciling/aligning JSON extraction."""
+    return extract_reconciling_json(content)
+
+
+def extract_routing_json(content):
+    return extract_json_from_llm_response(content, ["file_tree"])
+
+
+def extract_contract_json(content):
+    return extract_json_from_llm_response(content, ["file_path", "stub_code"])
+
 
 def content_to_json(data):
     clean_data = re.sub(r'\[CONTENT\]|\[/CONTENT\]', '', data).strip()
@@ -29,6 +297,9 @@ def content_to_json(data):
     clean_data = re.sub(r'(".*?"),\s*#.*', r'\1,', clean_data)
 
     clean_data = re.sub(r',\s*\]', ']', clean_data)
+    
+    # Remove leading comma in arrays: [ , -> [
+    clean_data = re.sub(r'\[\s*,', '[', clean_data)
 
     clean_data = re.sub(r'\n\s*', '', clean_data)
 
@@ -55,6 +326,9 @@ def content_to_json2(data):
 
     # ("~~~~",] -> "~~~~"])
     clean_data = re.sub(r',\s*\]', ']', clean_data)
+    
+    # Remove leading comma in arrays: [ , -> [
+    clean_data = re.sub(r'\[\s*,', '[', clean_data)
 
     clean_data = re.sub(r'\n\s*', '', clean_data)
 
@@ -79,6 +353,9 @@ def content_to_json3(data):
 
     # remove ("~~~~",] -> "~~~~"])
     clean_data = re.sub(r',\s*\]', ']', clean_data)
+    
+    # Remove leading comma in arrays: [ , -> [
+    clean_data = re.sub(r'\[\s*,', '[', clean_data)
 
     clean_data = re.sub(r'\n\s*', '', clean_data) 
     clean_data = re.sub(r'"""', '"', clean_data)  # Replace triple double quotes
@@ -103,8 +380,26 @@ def content_to_json4(data):
     match = re.search(pattern, data)
 
     if match:
-        logic_analysis = json.loads(match.group(1))
-        task_list = json.loads(match.group(2))
+        logic_str = match.group(1)
+        task_str = match.group(2)
+        
+        # Fix common LLM JSON errors
+        logic_str = re.sub(r',\s*\]', ']', logic_str)  # Remove trailing comma before ]
+        logic_str = re.sub(r'\[\s*,', '[', logic_str)  # Remove leading comma after [
+        task_str = re.sub(r',\s*\]', ']', task_str)
+        task_str = re.sub(r'\[\s*,', '[', task_str)
+        
+        try:
+            logic_analysis = json.loads(logic_str)
+        except json.JSONDecodeError:
+            # Fallback: try to extract manually
+            logic_analysis = []
+            
+        try:
+            task_list = json.loads(task_str)
+        except json.JSONDecodeError:
+            # Fallback: try to extract manually
+            task_list = []
 
         result = {
             "Logic Analysis": logic_analysis,
@@ -117,6 +412,7 @@ def content_to_json4(data):
     return result
 
 def extract_code_from_content(content):
+    content = prepare_llm_json_source(content)
     pattern = r'^```(?:\w+)?\s*\n(.*?)(?=^```)```'
     code = re.findall(pattern, content, re.DOTALL | re.MULTILINE)
     if len(code) == 0:
@@ -125,6 +421,7 @@ def extract_code_from_content(content):
         return code[0]
     
 def extract_code_from_content2(content):
+    content = prepare_llm_json_source(content)
     pattern = r'```python\s*(.*?)```'
     result = re.search(pattern, content, re.DOTALL)
 
@@ -216,6 +513,10 @@ def cal_cost(response_json, model_name):
         "o3-mini": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
         "o3-mini-2025-01-31": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
 
+        # gpt-5-mini
+        "gpt-5-mini": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
+        "gpt-5-mini-2025-12-01": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
+
         # o1-mini
         "o1-mini": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
         "o1-mini-2024-09-12": {"input": 1.10, "cached_input": 0.55, "output": 4.40},
@@ -245,7 +546,12 @@ def cal_cost(response_json, model_name):
     actual_input_tokens = prompt_tokens - cached_tokens
     output_tokens = completion_tokens
 
-    cost_info = model_cost[model_name]
+    try:
+        cost_info = model_cost[model_name]
+    except KeyError:
+        fallback = model_cost.get('o3-mini') or next(iter(model_cost.values()))
+        print(f"[WARNING] Unknown model '{model_name}' for cost calculation. Falling back to o3-mini cost rates.")
+        cost_info = fallback
 
     input_cost = (actual_input_tokens / 1_000_000) * cost_info['input']
     cached_input_cost = (cached_tokens / 1_000_000) * cost_info['cached_input']
@@ -305,6 +611,8 @@ def print_log_cost(completion_json, gpt_version, current_stage, output_dir, tota
     
     print(output_text)
 
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
     with open(f"{output_dir}/cost_info.log", "a", encoding="utf-8") as f:
         f.write(output_text + "\n")
     

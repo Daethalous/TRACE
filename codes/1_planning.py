@@ -10,9 +10,10 @@ parser = argparse.ArgumentParser()
 
 parser.add_argument('--paper_name',type=str)
 parser.add_argument('--gpt_version',type=str)
-parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX"])
+parser.add_argument('--paper_format',type=str, default="JSON", choices=["JSON", "LaTeX", "Markdown"])
 parser.add_argument('--pdf_json_path', type=str) # json format
 parser.add_argument('--pdf_latex_path', type=str) # latex format
+parser.add_argument('--pdf_markdown_path', type=str) # markdown format (.md)
 parser.add_argument('--output_dir',type=str, default="")
 
 args    = parser.parse_args()
@@ -24,6 +25,7 @@ gpt_version = args.gpt_version
 paper_format = args.paper_format
 pdf_json_path = args.pdf_json_path
 pdf_latex_path = args.pdf_latex_path
+pdf_markdown_path = args.pdf_markdown_path
 output_dir = args.output_dir
 
 
@@ -33,8 +35,11 @@ if paper_format == "JSON":
 elif paper_format == "LaTeX":
     with open(f'{pdf_latex_path}') as f:
         paper_content = f.read()
+elif paper_format == "Markdown":
+    with open(f'{pdf_markdown_path}', encoding="utf-8") as f:
+        paper_content = f.read()
 else:
-    print(f"[ERROR] Invalid paper format. Please select either 'JSON' or 'LaTeX.")
+    print(f"[ERROR] Invalid paper format. Please select 'JSON', 'LaTeX', or 'Markdown'.")
     sys.exit(0)
 
 plan_msg = [
@@ -94,7 +99,7 @@ Keep the architecture simple and make effective use of open-source libraries.
 
 ## Nodes: "<node>: <type>  # <instruction>"
 - Implementation approach: <class 'str'>  # Summarize the chosen solution strategy.
-- File list: typing.List[str]  # Only need relative paths. ALWAYS write a main.py or app.py here.
+- File list: typing.List[str]  # Only need relative paths. ALWAYS write a main.py or app.py here. Each item must be a plain relative file path only, with no leading numbering, no explanatory text, and no bullet prefixes.
 - Data structures and interfaces: typing.Optional[str]  # Use mermaid classDiagram code syntax, including classes, method(__init__ etc.) and functions with type annotations, CLEARLY MARK the RELATIONSHIPS between classes, and comply with PEP8 standards. The data structures SHOULD BE VERY DETAILED and the API should be comprehensive with a complete design.
 - Program call flow: typing.Optional[str] # Use sequenceDiagram code syntax, COMPLETE and VERY DETAILED, using CLASSES AND API DEFINED ABOVE accurately, covering the CRUD AND INIT of each object, SYNTAX MUST BE CORRECT.
 - Anything UNCLEAR: <class 'str'>  # Mention ambiguities and ask for clarifications.
@@ -170,8 +175,8 @@ The Logic Analysis should not only consider the dependencies between files but a
 ## Nodes: "<node>: <type>  # <instruction>"
 - Required packages: typing.Optional[typing.List[str]]  # Provide required third-party packages in requirements.txt format.(e.g., 'numpy==1.21.0').
 - Required Other language third-party packages: typing.List[str]  # List down packages required for non-Python languages. If none, specify "No third-party dependencies required".
-- Logic Analysis: typing.List[typing.List[str]]  # Provide a list of files with the classes/methods/functions to be implemented, including dependency analysis and imports. Include as much detailed description as possible.
-- Task list: typing.List[str]  # Break down the tasks into a list of filenames, prioritized based on dependency order. The task list must include the previously generated file list.
+- Logic Analysis: typing.List[typing.List[str]]  # Provide a list of files with the classes/methods/functions to be implemented, including dependency analysis and imports. Include as much detailed description as possible. Each file entry must be a plain file path only, with no leading numbering, no explanatory text, and no extra punctuation before the path.
+- Task list: typing.List[str]  # Break down the tasks into a list of filenames, prioritized based on dependency order. The task list must include the previously generated file list. Each item must be a plain file path only, with no leading numbering, no descriptive suffix, and no bullet prefixes.
 - Full API spec: <class 'str'>  # Describe all APIs using OpenAPI 3.0 spec that may be used by both frontend and backend. If front-end and back-end communication is not required, leave it blank.
 - Shared Knowledge: <class 'str'>  # Detail any shared knowledge, like common utility functions or configuration variables.
 - Anything UNCLEAR: <class 'str'>  # Mention any unresolved questions or clarifications needed from the paper or project scope.
@@ -189,6 +194,7 @@ config_msg = [
 Based on the paper, plan, design specified previously, follow the "Format Example" and generate the code. 
 Extract the training details from the above paper (e.g., learning rate, batch size, epochs, etc.), follow the "Format example" and generate the code. 
 DO NOT FABRICATE DETAILS — only use what the paper provides.
+The generated file name must be a plain relative path only. Do not prefix it with numbers, bullet markers, section numbers, or any explanatory text.
 
 You must write `config.yaml`.
 
