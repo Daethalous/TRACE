@@ -143,7 +143,12 @@ def main(args):
     prompt = open(f"{data_dir}/prompts/{eval_type}.txt").read()
     
     cur_prompt = prompt.replace('{{Paper}}', f"{paper_content}").replace('{{Code}}', codes)
-    
+
+    # Optional repo-overview placeholders (used by ref_free_ex; no-op for prompts
+    # that don't reference them). Reflects the full target repository.
+    file_structure = "\n".join(sorted(target_files_dict.keys()))
+    cur_prompt = cur_prompt.replace('{{File_Count}}', str(len(target_files_dict))).replace('{{File_Structure}}', file_structure)
+
     # refernce-based
     if "ref_based" == eval_type and len(gold_repo_dir) > 0:
         all_files_dict = read_all_files(gold_repo_dir, allowed_ext=[".py", ".yaml", ".yml", ".md", ".sh", ".bash"], is_print=False)
@@ -340,7 +345,7 @@ if __name__ == '__main__':
     argparser.add_argument('--gold_repo_dir', type=str, default="")
     argparser.add_argument('--eval_result_dir',type=str)
     
-    argparser.add_argument('--eval_type', type=str, default="ref_free", choices=["ref_free", "ref_based"])
+    argparser.add_argument('--eval_type', type=str, default="ref_free", choices=["ref_free", "ref_based", "ref_free_ex"])
 
     argparser.add_argument('--generated_n', type=int, default=8)
     argparser.add_argument('--gpt_version', type=str, default="o3-mini")

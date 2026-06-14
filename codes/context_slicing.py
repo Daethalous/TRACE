@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Stage 3.5 contracting preprocessing.
+Context slicing: contracting preprocessing (auxiliary step before Stage 4).
 
-This script builds compact, file-specific input contexts for the Stage 3.5
+This script builds compact, file-specific input contexts for the Stage 4
 per-file contracting step. It does not call an LLM.
 
 Inputs:

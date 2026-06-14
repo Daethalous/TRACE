@@ -49,3 +49,16 @@ $SUMMARY_JSON
 pipeline_manifest.jsonl
 *_manifest.jsonl
 stage_env.sh
+
+# Windows "downloaded from internet" metadata
+*:Zone.Identifier
+
+# Full benchmark corpus (not redistributed)
+paper2code_full_data/
+
+# Paper sources live with the manuscript, not in the code repo
+trace_iclr.tex
+trace_iclr.tex:Zone.Identifier
+custom.bib
+figure_sketches.html
+scripts/fetch_refs.py

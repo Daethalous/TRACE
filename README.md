@@ -1,238 +1,121 @@
-# 📄 Paper2Code: Automating Code Generation from Scientific Papers in Machine Learning
+# TRACE: Traceable Contract-Driven Architecture for Paper-to-Code Repository Synthesis
 
-**Minju Seo, Jinheon Baek†, Seongyun Lee, and Sung Ju Hwang†** († denotes equal advising)  
-International Conference on Learning Representations (ICLR), 2026  
-📄 [Read the paper](https://arxiv.org/abs/2504.17192)  
+TRACE turns a machine-learning paper into a runnable code repository by treating
+the intermediate artifacts between stages as **structured, enforceable contracts**
+rather than free-form summaries. This prevents the common failure modes of staged
+paper-to-code pipelines: algorithmic degradation, dropped components, misplaced
+file responsibilities, and inconsistent cross-file interfaces.
 
-![PaperCoder Overview](./assets/papercoder_overview.png)
-
-**PaperCoder** is the multi-agent LLM system introduced in **Paper2Code**, designed to transform a paper into a code repository.
-It follows a three-stage pipeline: planning, analysis, and code generation, each handled by specialized agents.
-Our method outperforms strong baselines on both Paper2Code and PaperBench and produces faithful, high-quality implementations.
-
----
-
-## 🗺️ Table of Contents
-
-- [⚡ Quick Start](#-quick-start)
-- [📚 Detailed Setup Instructions](#-detailed-setup-instructions)
-- [📦 Paper2Code Benchmark Datasets](#-paper2code-benchmark-datasets)
-- [📊 Model-based Evaluation of Repositories](#-model-based-evaluation-of-repositories-generated-by-papercoder)
+TRACE is a five-stage pipeline — **T**ranslating, **R**econciling, **A**rchitecting,
+**C**ontracting, **E**ngineering — plus two auxiliary steps (reference extraction
+and deterministic context slicing).
 
 ---
 
-## ⚡ Quick Start
-- Note: The following command runs example paper ([Attention Is All You Need](https://arxiv.org/abs/1706.03762)).  
-- For more setup options, including LaTeX-based inputs and PDF-to-JSON conversion, see [📚 Detailed Setup Instructions](#-detailed-setup-instructions).
+## Pipeline
 
-### Using OpenAI API
-- 💵 Estimated cost for using o3-mini: $0.50–$0.70
+| Stage | File | Role |
+|-------|------|------|
+| 1. Translating | `codes/1_translating.py` | Paper → evidence-preserving blueprint (tagged facts, assumptions, external protocols) |
+| — Reference extraction | `codes/reference_extraction.py` | Preserve bulky / exact-format source material in a reference registry |
+| 2. Reconciling | `codes/2_reconciling.py` | Blueprint → non-degradation contracts (required behavior, boundaries, forbidden substitutions) |
+| 3. Architecting | `codes/3_architecting.py` | Contracts → repository ownership graph (files, APIs, producer–consumer edges) |
+| — Context slicing | `codes/context_slicing.py` | Build a compact, file-specific context for each routed file (no LLM) |
+| 4. Contracting | `codes/4_contracting.py` | Per-file implementation contracts `S_i = (I, A, R, H, D)` |
+| 5. Engineering | `codes/5_engineering.py` | Generate the repository in dependency order under file-level contracts |
+| Evaluation | `codes/eval.py` | Model-based reference-free / reference-based scoring |
 
-```bash
-pip install openai
-
-export OPENAI_API_KEY="<OPENAI_API_KEY>"
-
-cd scripts
-bash run.sh
-```
-
-### Using Open Source Models with vLLM
-- If you encounter any issues installing vLLM, please refer to the [official vLLM repository](https://github.com/vllm-project/vllm).
-- The default model is `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`.
-
-```bash
-pip install vllm
-
-cd scripts
-bash run_llm.sh
-```
-
-### Output Folder Structure (Only Important Files)
-```bash
-outputs
-├── Transformer
-│   ├── analyzing_artifacts
-│   ├── coding_artifacts
-│   └── planning_artifacts
-└── Transformer_repo # Final output repository
-```
 ---
 
-## 📚 Detailed Setup Instructions
+## Quick start
 
-### 🛠️ Environment Setup
-
-- 💡 To use the `o3-mini` version, make sure you have the latest `openai` package installed.
-- We recommend using a Python virtual environment before installing dependencies.
-- 📦 Install only what you need:
-  - For OpenAI API, install `openai`.
-  - For open-source models, install `vllm`.
-  - If you encounter any issues installing vLLM, please refer to the [official vLLM repository](https://github.com/vllm-project/vllm).
-
-
-```bash
-pip install openai 
-pip install vllm 
-```
-
-- Or, if you prefer, you can install all dependencies using `pip`:
+The default run reproduces the bundled example paper (`examples/Transformer.md`).
 
 ```bash
 pip install -r requirements.txt
-```
-
-### 📄 (Option) Convert PDF to JSON
-The following process describes how to convert a paper PDF into JSON format.  
-If you have access to the LaTeX source and plan to use it with PaperCoder, you may skip this step and proceed to [🚀 Running PaperCoder](#-running-papercoder).  
-Note: In our experiments, we converted all paper PDFs to JSON format.
-
-1. Clone the `s2orc-doc2json` repository to convert your PDF file into a structured JSON format.  
-   (For detailed configuration, please refer to the [official repository](https://github.com/allenai/s2orc-doc2json).)
-
-```bash
-git clone https://github.com/allenai/s2orc-doc2json.git
-```
-
-2. Run the PDF processing service.
-
-```bash
-cd ./s2orc-doc2json/grobid-0.7.3
-./gradlew run
-```
-
-3. Convert your PDF into JSON format.
-
-```bash
-mkdir -p ./s2orc-doc2json/output_dir/paper_coder
-python ./s2orc-doc2json/doc2json/grobid2json/process_pdf.py \
-    -i ${PDF_PATH} \
-    -t ./s2orc-doc2json/temp_dir/ \
-    -o ./s2orc-doc2json/output_dir/paper_coder
-```
-
-### 🚀 Running PaperCoder
-- Note: The following command runs example paper ([Attention Is All You Need](https://arxiv.org/abs/1706.03762)).  
-  If you want to run PaperCoder on your own paper, please modify the environment variables accordingly.
-
-#### Using OpenAI API
-- 💵 Estimated cost for using o3-mini: $0.50–$0.70
-
-
-```bash
-# Using the PDF-based JSON format of the paper
-export OPENAI_API_KEY="<OPENAI_API_KEY>"
+export OPENAI_API_KEY="sk-..."        # or: cp .env.example .env && edit
 
 cd scripts
 bash run.sh
 ```
 
-```bash
-# Using the LaTeX source of the paper
-export OPENAI_API_KEY="<OPENAI_API_KEY>"
+The generated repository is written to `outputs/Transformer_repo/`, and
+evaluation results to `outputs/Transformer/eval/`.
 
-cd scripts
-bash run_latex.sh
-```
+- 💵 A single example run on `o3-mini` costs roughly **$0.50–$0.70**.
+- Generation only (skip evaluation): `SKIP_EVAL=1 bash run.sh`.
 
+### Run your own paper
 
-#### Using Open Source Models with vLLM
-- The default model is `deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct`.
-
-```bash
-# Using the PDF-based JSON format of the paper
-cd scripts
-bash run_llm.sh
-```
+Provide either a parsed Markdown file `<name>.md` or a PDF `<name>.pdf`
+(parsed on the fly with [MinerU](https://github.com/opendatalab/MinerU)):
 
 ```bash
-# Using the LaTeX source of the paper
-cd scripts
-bash run_latex_llm.sh
+PAPER_NAME=MyPaper PAPER_DIR=../path/to/papers bash run.sh
 ```
+
+Useful overrides: `GPT_VERSION` (generation backbone, default `o3-mini`),
+`EVAL_MODEL`, `GENERATED_N`, `OUTPUT_DIR_OVERRIDE`, `GOLD_REPO_DIR_OVERRIDE`.
 
 ---
 
-## 📦 Paper2Code Benchmark Datasets
-- Huggingface dataset: [paper2code](https://huggingface.co/datasets/iaminju/paper2code)
-  
-- You can find the description of the Paper2Code benchmark dataset in [data/paper2code](https://github.com/going-doer/Paper2Code/tree/main/data/paper2code). 
-- For more details, refer to Section 4.1 "Paper2Code Benchmark" in the [paper](https://arxiv.org/abs/2504.17192).
+## Evaluation
 
+`codes/eval.py` critiques the generated repository and assigns a 1–5 correctness
+score averaged over `--generated_n` samples. Two protocols are supported:
 
----
-
-## 📊 Model-based Evaluation of Repositories Generated by PaperCoder
-
-- We evaluate repository quality using a model-based approach, supporting both reference-based and reference-free settings.  
-  The model critiques key implementation components, assigns severity levels, and generates a 1–5 correctness score averaged over 8 samples using **o3-mini-high**.
-
-- For more details, please refer to Section 4.3.1 (*Paper2Code Benchmark*) of the paper.
-- **Note:** The following examples evaluate the sample repository (**Transformer_repo**).  
-  Please modify the relevant paths and arguments if you wish to evaluate a different repository.
-
-### 🛠️ Environment Setup
-```bash
-pip install tiktoken
-export OPENAI_API_KEY="<OPENAI_API_KEY>"
-```
-
-
-### 📝 Reference-free Evaluation
-- `target_repo_dir` is the generated repository.
+- **Reference-free** (`--eval_type ref_free`): judges the repository against the
+  paper alone. Run automatically by `run.sh`.
+- **Reference-based** (`--eval_type ref_based`): additionally compares against an
+  author-released gold repository. `run.sh` runs this only if a gold repo exists
+  at `gold_repos/<PAPER_NAME>/`.
 
 ```bash
-cd codes/
+cd codes
 python eval.py \
     --paper_name Transformer \
-    --pdf_json_path ../examples/Transformer_cleaned.json \
+    --paper_format Markdown \
+    --pdf_markdown_path ../examples/Transformer.md \
     --data_dir ../data \
     --output_dir ../outputs/Transformer \
     --target_repo_dir ../outputs/Transformer_repo \
-    --eval_result_dir ../results \
+    --eval_result_dir ../outputs/Transformer/eval \
     --eval_type ref_free \
     --generated_n 8 \
-    --papercoder
+    --gpt_version o3-mini
 ```
 
-### 📝 Reference-based Evaluation
-- `target_repo_dir` is the generated repository.
-- `gold_repo_dir` should point to the official repository (e.g., author-released code).
+Evaluation prompt templates live in `data/prompts/` (`ref_free.txt`,
+`ref_based.txt`).
 
-```bash
-cd codes/
-python eval.py \
-    --paper_name Transformer \
-    --pdf_json_path ../examples/Transformer_cleaned.json \
-    --data_dir ../data \
-    --output_dir ../outputs/Transformer \
-    --target_repo_dir ../outputs/Transformer_repo \
-    --gold_repo_dir ../examples/Transformer_gold_repo \
-    --eval_result_dir ../results \
-    --eval_type ref_based \
-    --generated_n 8 \
-    --papercoder
+---
+
+## Repository layout
+
+```
+codes/        TRACE pipeline stages + eval + shared utils
+scripts/      run.sh  (the end-to-end pipeline)
+data/prompts/ evaluation prompt templates
+examples/     bundled demo paper inputs (Transformer, iTransformer, ...)
+requirements.txt
 ```
 
+**Not included in this repository.** The full Paper2CodeBench corpus, generated
+`outputs/`, and author-released `gold_repos/` are not redistributed here (size and
+licensing). The bundled example is sufficient to run the pipeline end to end; see
+the paper for the full benchmark setup and results.
 
-### 📄 Example Output
-```bash
-========================================
-🌟 Evaluation Summary 🌟
-📄 Paper name: Transformer
-🧪 Evaluation type: ref_based
-📁 Target repo directory: ../outputs/Transformer_repo
-📊 Evaluation result:
-        📈 Score: 4.5000
-        ✅ Valid: 8/8
-========================================
-🌟 Usage Summary 🌟
-[Evaluation] Transformer - ref_based
-🛠️ Model: o3-mini
-📥 Input tokens: 44318 (Cost: $0.04874980)
-📦 Cached input tokens: 0 (Cost: $0.00000000)
-📤 Output tokens: 26310 (Cost: $0.11576400)
-💵 Current total cost: $0.16451380
-🪙 Accumulated total cost so far: $0.16451380
-============================================
-```
+---
+
+## Requirements
+
+- Python 3.10+
+- An OpenAI API key (`OPENAI_API_KEY`)
+- See `requirements.txt`. [MinerU](https://github.com/opendatalab/MinerU) is only
+  needed if you start from a PDF rather than parsed Markdown.
+
+---
+
+## License
+
+See [LICENSE](./LICENSE).

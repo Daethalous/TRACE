@@ -1,9 +1,9 @@
 """
-Stage 5 unified: sequential full-file engineering (old-pipeline style context).
+Stage 5: sequential full-file engineering.
 
-Uses Stage 1 blueprint, Stage 2 DAG, Stage 3 architecting, and Stage 4 contracting only (no stub artifacts).
-Each file is generated in topological order with ALL previously implemented files
-in the prompt. Original 4_stub_designing.py and 5_encoding.py are unchanged.
+Uses the Stage 1 blueprint, Stage 2 reconciled spec, Stage 3 architecting graph,
+and Stage 4 per-file contracts. Each file is generated in topological order with
+ALL previously implemented files included in the prompt as committed interfaces.
 """
 from openai import OpenAI
 import argparse
